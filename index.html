@@ -106,7 +106,7 @@
       </div>
       <div class="transport">
         <button id="play" class="play-button" type="button" aria-label="Воспроизвести" aria-pressed="false"></button>
-        <button id="replay" class="replay-button" type="button" aria-label="С начала" title="С начала" data-i18n-aria="replay" data-i18n-title="replay">↻</button>
+        <button id="fullscreen" type="button" title="На весь экран" aria-label="На весь экран">⛶</button>\n        <button id="replay" class="replay-button" type="button" aria-label="С начала" title="С начала" data-i18n-aria="replay" data-i18n-title="replay">↻</button>
         <output id="time" for="position">0,00 с</output>
         <input id="position" type="range" min="0" max="124" value="124" aria-label="Кадр" data-i18n-aria="frame">
         <label class="sound-toggle" title="Звук в предпросмотре" data-i18n-title="previewSound"><input type="checkbox" id="sound" checked aria-label="Звук в предпросмотре" data-i18n-aria="previewSound"> <span data-i18n="sound">Звук</span></label>
@@ -149,12 +149,54 @@
       </div>
       <p id="status" role="status"></p>
       </section>
+      <section class="panel-section">
+        <h2>Типографика</h2>
+        <label class="field">Шрифт заголовка <select id="titleFont"><option value="Russia">Russia Bold (оригинальный)</option></select></label>
+        <div class="type-grid">
+          <label class="field">Размер <input id="typeSize" type="number" min="8" max="120" value="29"></label>
+          <label class="field">Интервал, px <input id="typeSpacing" type="number" min="-5" max="20" step=".1" value=".52"></label>
+          <label class="field">Жирность <select id="typeWeight"><option value="400">Обычная</option><option value="500">Medium</option><option value="700" selected>Bold</option><option value="900">Black</option></select></label>
+          <label class="field">Прозрачность <input id="typeOpacity" type="range" min="0" max="1" step=".01" value="1"></label>\n          <label class="field">Обводка, px <input id="typeStroke" type="number" min="0" max="8" step=".5" value="0"></label>\n          <label class="field">Тень <select id="typeShadow"><option value="0">Нет</option><option value="1">Да</option></select></label>
+        </div>
+        <label class="field">Выравнивание <select id="typeAlign"><option value="left">Слева</option><option value="center">По центру</option><option value="right">Справа</option></select></label>
+        <p class="hint">Параметры применяются к тексту синей плашки.</p>
+      </section>
+      <section class="panel-section">
+        <div class="panel-heading"><h2>Собственные шрифты</h2><span class="hint">Локально</span></div>
+        <div class="file-control">
+          <input class="file-overlay" id="fontUpload" type="file" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2">
+          <label class="button" for="fontUpload">Загрузить TTF / OTF / WOFF</label>
+        </div>
+        <div id="fontList" class="font-list"></div>
+        <p class="hint">Файлы хранятся в IndexedDB этого браузера и не отправляются на сервер.</p>
+      </section>
+      <section class="panel-section">
+        <div class="panel-heading"><h2>Текстовые слои</h2><button type="button" id="addTextLayer">＋ Добавить</button></div>
+        <div id="textLayers" class="layer-list"></div>
+        <p class="hint">Перетаскивайте слои мышью прямо в окне предпросмотра.</p>
+      </section>
+      <section class="panel-section">
+        <h2>Параметры экспорта</h2>
+        <div class="type-grid">
+          <label class="field">Разрешение <select id="exportResolution"><option value="1920">1080p</option><option value="1280">720p</option><option value="3840">4K</option></select></label>
+          <label class="field">FPS <select id="exportFps"><option>25</option><option>30</option><option>60</option></select></label>
+        </div>
+        <label class="field">Скорость предпросмотра <select id="playbackSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>\n        <label class="field">Длительность (сек.) <input id="exportDuration" type="number" min="1" max="5" value="5"></label>
+      </section>
+      <section class="panel-section">
+        <h2>Пресеты и проекты</h2>
+        <div class="type-grid">
+          <label class="field">Пресет <select id="presetSelect"><option value="original">Оригинал ВГТРК</option><option value="minimal">Минималистичный</option><option value="contrast">Контрастный</option></select></label>
+          <label class="field">Имя пресета <input id="presetName" type="text" placeholder="Мой пресет"></label>
+        </div>
+        <div class="actions"><button type="button" id="applyPreset">Применить</button><button type="button" id="savePreset">Сохранить пресет</button></div>
+      </section>
       <section class="panel-section export-panel">
         <h2 data-i18n="export">Экспорт видео</h2>
         <dl class="export-spec">
           <div>
             <dt><label for="exportFormat" data-i18n="format">Формат</label></dt>
-            <dd><select id="exportFormat"><option value="mp4">MP4</option><option value="webm">WebM</option></select></dd>
+            <dd><select id="exportFormat"><option value="mp4">MP4</option><option value="webm">WebM</option><option value="png">PNG кадр</option></select></dd>
           </div>
           <div><dt data-i18n="resolution">Разрешение</dt><dd>1920 × 1080</dd></div>
           <div><dt data-i18n="duration">Длительность</dt><dd data-i18n="fiveSeconds">5 с</dd></div>

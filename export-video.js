@@ -172,7 +172,7 @@ async function encodeInSoftware(canvas, renderFrames, soundtrack, signal) {
 }
 
 async function encodeWebm(canvas, renderFrames, soundtrack, signal, onRetry) {
-  const config = {width, height, frameRate: fps, bitrate: 10_000_000};
+  const config = {width, height, frameRate: fps, bitrate};
   for (const codec of ['vp9', 'vp8']) {
     signal.throwIfAborted();
     if (!await canEncodeVideo(codec, config)) continue;
@@ -206,7 +206,13 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
   const webm = format === 'webm';
 
   try {
-    const [renderer, stylesheet, audio] = await Promise.all([
+    width = Number(settings.exportWidth) || 1920;
+    height = Math.round(width * 9 / 16);
+    fps = Number(settings.exportFps) || 25;
+    duration = Math.max(1, Math.min(5, Number(settings.exportDuration) || 5));
+    frameCount = Math.round(duration * fps);
+    bitrate = Math.round(16_000_000 * width / 1920 * fps / 25);
+    const [renderer, baseStylesheet, audio] = await Promise.all([
       prepareRenderer(iframe, settings, signal),
       captureStyle(signal),
       fetchAsset(webm ? 'assets/soundtrack.opus' : 'assets/soundtrack.m4a', signal).then(response => response.arrayBuffer()),
@@ -224,7 +230,7 @@ export async function exportVideo(settings, {format, signal, onProgress, onFallb
       for (let frame = 0; frame < frameCount; frame++) {
         signal.throwIfAborted();
         try {
-          renderer.renderFrame(frame);
+          renderer.renderFrame(Math.min(124, Math.floor(frame * 25 / fps)));
           await captureFrame();
         } catch (cause) {
           console.error('Video frame capture', frame + 1, cause);

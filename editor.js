@@ -305,7 +305,7 @@ function checkSvg(source) {
 
 function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InterfaceError('invalidSettings');
-  const next = {...defaults};
+  const next = {...defaults, ...(input.typography && typeof input.typography === 'object' ? {typography: input.typography} : {}), ...(Array.isArray(input.fonts) ? {fonts: input.fonts} : {}), ...(Array.isArray(input.textLayers) ? {textLayers: input.textLayers} : {})};
   if (input.title != null) {
     if (typeof input.title !== 'string' || input.title.length > 100) throw new InterfaceError('titleLimit');
     next.title = input.title;
@@ -371,7 +371,16 @@ function updateAppearance() {
   element('backgroundTint').style.background = current.backgroundColor;
   element('backgroundTint').style.opacity = current.backgroundColor === defaults.backgroundColor ? 0 : .82;
   wordmark.textContent = current.title;
-  wordmark.parentElement.classList.toggle('has-standard-wordmark', current.title === defaults.title);
+  const type = current.typography || {};
+  wordmark.style.fontFamily = `"${String(type.family || 'Russia').replace(/["\\\\]/g,'')}", sans-serif`;
+  wordmark.style.fontSize = `${Math.max(8,Math.min(120,Number(type.size)||29))}px`;
+  wordmark.style.fontWeight = String(type.weight || 700);
+  wordmark.style.letterSpacing = `${Math.max(-5,Math.min(20,Number(type.spacing ?? .52)))}px`;
+  wordmark.style.opacity = String(Math.max(0,Math.min(1,Number(type.opacity ?? 1))));
+  wordmark.style.textAlign = type.align || 'left';
+  wordmark.style.webkitTextStroke = `${Math.max(0,Math.min(8,Number(type.stroke)||0))}px ${current.textColor}`;
+  wordmark.style.textShadow = type.shadow ? '0 2px 6px #0009' : '0 .3px .65px #c8f1ff58';
+  wordmark.parentElement.classList.toggle('has-standard-wordmark', current.title === defaults.title && (type.family || 'Russia') === 'Russia');
   wordmark.style.transform = 'none';
   fitWordmark();
   renderFrame(frame);
@@ -380,10 +389,28 @@ function updateAppearance() {
   return outlineReady;
 }
 
-function setSettings(props) {
+async function setSettings(props) {
   current = validate(props);
   for (const key of ['title', 'logo', ...colorKeys]) element(key).value = current[key];
   element('sound').checked = current.sound;
+  renderTextLayers(current.textLayers || []);
+  const typography = current.typography || {};
+  if (element('titleFont')) element('titleFont').value = typography.family || 'Russia';
+  if (element('typeSize')) element('typeSize').value = typography.size || 29;
+  if (element('typeWeight')) element('typeWeight').value = typography.weight || 700;
+  if (element('typeSpacing')) element('typeSpacing').value = typography.spacing ?? .52;
+  if (element('typeOpacity')) element('typeOpacity').value = typography.opacity ?? 1;
+  if (element('typeAlign')) element('typeAlign').value = typography.align || 'left';
+  if (element('typeStroke')) element('typeStroke').value = typography.stroke || 0;
+  if (element('typeShadow')) element('typeShadow').value = typography.shadow ? '1' : '0';
+  for (const font of (current.fonts || [])) {
+    if (!font.data || !font.family) continue;
+    try {
+      const face = new FontFace(font.family, `url(data:${font.mime || 'font/ttf'};base64,${font.data})`);
+      await face.load();
+      document.fonts.add(face);
+    } catch (error) { console.warn('Custom font could not be loaded:', font.name, error); }
+  }
   return updateAppearance();
 }
 
@@ -402,7 +429,7 @@ function seek(value) {
 
 function tick(now) {
   if (!running) return;
-  const time = (now-start)/1000;
+  const time = (now-start)/1000 * Number(element('playbackSpeed').value || 1);
   if (time >= frameCount / fps) {
     renderFrame(frameCount - 1);
     stop();
@@ -433,6 +460,11 @@ element('replay').addEventListener('click', () => {
   seek(0);
   play();
 });
+element('fullscreen').addEventListener('click', () => {
+  const target=element('viewport');
+  if(document.fullscreenElement) document.exitFullscreen?.();
+  else target.requestFullscreen?.();
+});
 element('position').addEventListener('input', (event) => {
   stop();
   seek(Number(event.currentTarget.value));
@@ -441,11 +473,13 @@ for (const key of ['title', 'logo', ...colorKeys]) {
   element(key).addEventListener('input', (event) => {
     current[key] = event.currentTarget.value;
     updateAppearance();
+    saveProjectLocal();
   });
 }
 element('sound').addEventListener('input', (event) => {
   current.sound = event.currentTarget.checked;
   audio.muted = !current.sound;
+  saveProjectLocal();
 });
 element('upload').addEventListener('change', async (event) => {
   const file = event.target.files[0];
@@ -458,7 +492,7 @@ element('upload').addEventListener('change', async (event) => {
   event.target.value = '';
 });
 element('save').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(current, null, 2)], {type: 'application/json'});
+  const blob = new Blob([JSON.stringify({...current, fonts:customFonts, textLayers, typography:current.typography||{}}, null, 2)], {type: 'application/json'});
   const url = URL.createObjectURL(blob);
   const link = Object.assign(document.createElement('a'), {href:url, download:uiText('settingsFile')});
   link.click();
@@ -468,14 +502,180 @@ element('save').addEventListener('click', () => {
 element('open').addEventListener('change', async (event) => {
   const file = event.target.files[0];
   if (!file) return;
-  try { setSettings(JSON.parse(await file.text())); uiStatus('status', 'settingsLoaded'); }
+  try {
+    const project=JSON.parse(await file.text());
+    await setSettings(project);
+    if(Array.isArray(project.fonts)){customFonts=project.fonts;for(const font of customFonts)await fontStore('readwrite',font);await refreshFontList();}
+    saveProjectLocal(); uiStatus('status', 'settingsLoaded');
+  }
   catch (error) { uiErrorStatus('status', error, 'invalidSettings'); }
   event.target.value = '';
 });
 element('reset').addEventListener('click', () => {
   setSettings(defaults);
+  saveProjectLocal();
   uiStatus('status', 'settingsReset');
 });
+
+
+// Browser-local font library. Font bytes are retained in IndexedDB and embedded into
+// export settings so the isolated renderer uses the same faces as the editor.
+const fontDb = new Promise((resolve, reject) => {
+  const request = indexedDB.open('vgtrk-font-library', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('fonts', {keyPath:'id'});
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+async function fontStore(mode, value) {
+  const db = await fontDb;
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction('fonts', mode);
+    const store = tx.objectStore('fonts');
+    const req = mode === 'readonly' ? store.getAll() : value === null ? store.clear() : store.put(value);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+let customFonts = [];
+const toBase64 = buffer => {
+  const bytes = new Uint8Array(buffer); let binary = '';
+  for (let i=0;i<bytes.length;i+=0x8000) binary += String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return btoa(binary);
+};
+const fontMime = {ttf:'font/ttf',otf:'font/otf',woff:'font/woff',woff2:'font/woff2'};
+function safeFamily(value) { return String(value).replace(/[^a-zA-Z0-9 _-]/g,'').trim().slice(0,40) || 'UserFont'; }
+async function refreshFontList() {
+  const list = element('fontList'), select = element('titleFont');
+  list.replaceChildren();
+  select.querySelectorAll('option[data-custom]').forEach(option => option.remove());
+  for (const font of customFonts) {
+    const option = new Option(font.name, font.family); option.dataset.custom = '1'; select.add(option);
+    const row = document.createElement('div'); row.className='font-row';
+    const sample = document.createElement('div'); sample.className='font-sample'; sample.style.fontFamily=`"${font.family}"`; sample.textContent='Россия — ВГТРК 123';
+    const name = document.createElement('input'); name.type='text'; name.value=font.name; name.setAttribute('aria-label','Название шрифта');
+    name.addEventListener('change', async () => { font.name=name.value.trim() || font.name; await fontStore('readwrite',font); refreshFontList(); });
+    const del = document.createElement('button'); del.type='button'; del.textContent='Удалить'; del.addEventListener('click',async()=>{
+      customFonts=customFonts.filter(item=>item.id!==font.id); await fontStore('readwrite',null);
+      for (const item of customFonts) await fontStore('readwrite',item);
+      document.fonts.forEach(face=>{ if(face.family===font.family) document.fonts.delete(face); });
+      if(element('titleFont').value===font.family) element('titleFont').value='Russia';
+      updateTypography(); refreshFontList();
+    });
+    row.append(name,sample,del); list.append(row);
+  }
+}
+async function loadCustomFont(font) {
+  const face = new FontFace(font.family, `url(data:${font.mime};base64,${font.data})`);
+  await face.load(); document.fonts.add(face);
+}
+element('fontUpload').addEventListener('change', async event => {
+  const file=event.target.files[0]; if(!file)return;
+  try {
+    const ext=file.name.split('.').pop().toLowerCase();
+    if(!fontMime[ext] || file.size<128 || file.size>15*1024*1024) throw new Error('Поддерживаются TTF, OTF, WOFF и WOFF2 размером до 15 МБ.');
+    const buffer=await file.arrayBuffer(), bytes=new Uint8Array(buffer);
+    const signature=String.fromCharCode(...bytes.slice(0,4));
+    if (!(signature==='wOFF' && ext==='woff' || signature==='wOF2' && ext==='woff2' || signature==='OTTO' && ext==='otf' || bytes[0]===0 && bytes[1]===1 && ext==='ttf' || signature==='true' && ext==='ttf')) throw new Error('Сигнатура файла не соответствует расширению или файл повреждён.');
+    const family='User_'+crypto.randomUUID().replaceAll('-','').slice(0,12);
+    const font={id:crypto.randomUUID(),name:file.name.replace(/\.[^.]+$/,''),family,mime:fontMime[ext],data:toBase64(buffer)};
+    await loadCustomFont(font); customFonts.push(font); await fontStore('readwrite',font);
+    await refreshFontList(); element('titleFont').value=family; updateTypography();
+  } catch(error) { uiStatus('status',error.message || 'Не удалось загрузить шрифт.'); }
+  event.target.value='';
+});
+function updateTypography() {
+  current.typography={family:element('titleFont').value,size:Number(element('typeSize').value),weight:Number(element('typeWeight').value),spacing:Number(element('typeSpacing').value),opacity:Number(element('typeOpacity').value),align:element('typeAlign').value,stroke:Number(element('typeStroke').value),shadow:element('typeShadow').value==='1'};
+  updateAppearance(); saveProjectLocal();
+}
+for(const id of ['titleFont','typeSize','typeWeight','typeSpacing','typeOpacity','typeAlign','typeStroke','typeShadow']) element(id).addEventListener('input',updateTypography);
+
+// Additional editable text objects, positioned in the original 960x540 scene coordinate space.
+let textLayers = [];
+function renderTextLayers(layers) {
+  textLayers=Array.isArray(layers)?layers:[];
+  document.querySelectorAll('.user-text-layer').forEach(node=>node.remove());
+  for(const layer of textLayers) {
+    const node=document.createElement('div'); node.className='user-text-layer'; node.dataset.layer=layer.id;
+    Object.assign(node.style,{left:`${layer.x||480}px`,top:`${layer.y||270}px`,fontFamily:`"${layer.family||'Arial'}"`,fontSize:`${layer.size||32}px`,fontWeight:String(layer.weight||700),color:layer.color||'#ffffff',opacity:String(layer.opacity??1),letterSpacing:`${layer.spacing||0}px`,textAlign:layer.align||'center',textShadow:layer.shadow?'0 2px 8px #000':'none',WebkitTextStroke:layer.stroke?`${layer.stroke}px #000`:'0'});
+    node.textContent=layer.text||'Текст'; node.draggable=false;
+    node.addEventListener('pointerdown',ev=>{
+      if(exporting)return; ev.preventDefault(); node.setPointerCapture(ev.pointerId);
+      const rect=stage.getBoundingClientRect(), scale=rect.width/960, startX=ev.clientX, startY=ev.clientY, ox=Number(layer.x)||480, oy=Number(layer.y)||270;
+      const move=e=>{layer.x=ox+(e.clientX-startX)/scale;layer.y=oy+(e.clientY-startY)/scale;node.style.left=layer.x+'px';node.style.top=layer.y+'px';};
+      const up=()=>{node.removeEventListener('pointermove',move);node.removeEventListener('pointerup',up);saveProjectLocal();};
+      node.addEventListener('pointermove',move);node.addEventListener('pointerup',up,{once:true});
+    });
+    stage.append(node);
+  }
+  renderLayerControls();
+}
+function renderLayerControls() {
+  const list=element('textLayers'); list.replaceChildren();
+  textLayers.forEach(layer=>{
+    const row=document.createElement('div');row.className='layer-editor';
+    const text=document.createElement('input');text.type='text';text.value=layer.text;text.addEventListener('input',()=>{layer.text=text.value;const node=stage.querySelector(`[data-layer="${layer.id}"]`);if(node)node.textContent=layer.text;saveProjectLocal();});
+    const color=document.createElement('input');color.type='color';color.value=layer.color||'#ffffff';color.addEventListener('input',()=>{layer.color=color.value;const node=stage.querySelector(`[data-layer="${layer.id}"]`);if(node)node.style.color=layer.color;saveProjectLocal();});
+    const family=document.createElement('select');family.add(new Option('Arial','Arial'));family.add(new Option('Russia','Russia'));customFonts.forEach(font=>family.add(new Option(font.name,font.family)));family.value=layer.family||'Arial';family.title='Шрифт слоя';family.addEventListener('change',()=>{layer.family=family.value;const node=stage.querySelector(`[data-layer="${layer.id}"]`);if(node)node.style.fontFamily=`"${layer.family}"`;saveProjectLocal();});
+    const size=document.createElement('input');size.type='number';size.min='8';size.max='160';size.value=layer.size||36;size.title='Размер шрифта';size.addEventListener('change',()=>{layer.size=Math.max(8,Math.min(160,Number(size.value)||36));const node=stage.querySelector(`[data-layer="${layer.id}"]`);if(node)node.style.fontSize=layer.size+'px';saveProjectLocal();});
+    const easing=document.createElement('select');['linear','ease-in','ease-out','smooth'].forEach(value=>easing.add(new Option(value,value)));easing.value=layer.easing||'smooth';easing.title='Кривая появления';easing.addEventListener('change',()=>{layer.easing=easing.value;saveProjectLocal();});
+    const del=document.createElement('button');del.type='button';del.textContent='×';del.title='Удалить слой';del.addEventListener('click',()=>{renderTextLayers(textLayers.filter(item=>item.id!==layer.id));saveProjectLocal();});
+    const timing=document.createElement('div');timing.className='layer-timing';
+    const delay=document.createElement('input');delay.type='number';delay.min='0';delay.max='5';delay.step='.1';delay.value=layer.delay||0;delay.title='Задержка, секунды';delay.addEventListener('change',()=>{layer.delay=Math.max(0,Number(delay.value)||0);saveProjectLocal();});
+    const fade=document.createElement('input');fade.type='number';fade.min='.05';fade.max='3';fade.step='.05';fade.value=layer.fade||.35;fade.title='Плавность, секунды';fade.addEventListener('change',()=>{layer.fade=Math.max(.05,Number(fade.value)||.35);saveProjectLocal();});
+    timing.append(delay,fade);
+    row.append(text,color,family,size,easing,del,timing);list.append(row);
+  });
+}
+function updateLayerAnimation(index) {
+  for(const layer of textLayers) {
+    const node=stage.querySelector(`[data-layer="${layer.id}"]`); if(!node)continue;
+    const time=index/25, delay=Number(layer.delay)||0, fade=Math.max(.01,Number(layer.fade)||.35);
+    let progress=Math.max(0,Math.min(1,(time-delay)/fade,((Number(layer.duration)||5)-time)/fade));
+    if(layer.easing==='ease-in') progress*=progress;
+    else if(layer.easing==='ease-out') progress=1-(1-progress)*(1-progress);
+    else if(layer.easing==='smooth') progress=progress*progress*(3-2*progress);
+    const alpha=progress;
+    node.style.opacity=String(alpha*(Number(layer.opacity??1)));
+  }
+}
+element('addTextLayer').addEventListener('click',()=>{
+  textLayers.push({id:crypto.randomUUID(),text:'Новый текст',x:480,y:270,size:36,weight:700,color:'#ffffff',opacity:1,delay:0,fade:.35,duration:5});
+  renderTextLayers(textLayers);saveProjectLocal();
+});
+function saveProjectLocal() {
+  current.textLayers=textLayers; current.fonts=customFonts; current.typography=current.typography||{};
+  try{const project={...current,fonts:undefined,textLayers,typography:current.typography||{}};localStorage.setItem('vgtrk-project-v2',JSON.stringify(project));}catch(error){console.warn('Project autosave skipped',error);}
+}
+const presets={
+  original:{blue:'#0054d8',red:'#ce0820',textColor:'#ffffff',markColor:'#ffffff',backgroundColor:'#101e38',lightColor:'#437aff',title:'РОССИЯ'},
+  minimal:{blue:'#123b75',red:'#a70d22',textColor:'#ffffff',markColor:'#ffffff',backgroundColor:'#080d19',lightColor:'#315b9d',title:'РОССИЯ'},
+  contrast:{blue:'#0036a8',red:'#f01828',textColor:'#ffffff',markColor:'#ffe8b5',backgroundColor:'#050816',lightColor:'#72a6ff',title:'РОССИЯ'}
+};
+element('applyPreset').addEventListener('click',async()=>{
+  const key=element('presetSelect').value;
+  const stored=JSON.parse(localStorage.getItem('vgtrk-presets')||'{}');
+  await setSettings({...current,...(presets[key]||stored[key]||{})});saveProjectLocal();
+});
+element('savePreset').addEventListener('click',()=>{
+  const name=element('presetName').value.trim();if(!name)return;
+  const stored=JSON.parse(localStorage.getItem('vgtrk-presets')||'{}');
+  stored[name]={...current,fonts:undefined};localStorage.setItem('vgtrk-presets',JSON.stringify(stored));
+  const option=new Option(name,name);element('presetSelect').add(option);element('presetSelect').value=name;
+});
+async function restoreProject() {
+  try {
+    customFonts=await fontStore('readonly') || [];
+    for(const font of customFonts) try{await loadCustomFont(font);}catch(error){console.warn('Stored font skipped',font.name,error);}
+    await refreshFontList();
+    const saved=localStorage.getItem('vgtrk-project-v2');
+    if(saved){const project=JSON.parse(saved); await setSettings(project); 
+      const type=project.typography||{};
+      element('titleFont').value=type.family||'Russia';element('typeSize').value=type.size||29;element('typeWeight').value=type.weight||700;element('typeSpacing').value=type.spacing??.52;element('typeOpacity').value=type.opacity??1;element('typeAlign').value=type.align||'left';
+      renderTextLayers(project.textLayers||[]);
+    }
+  }catch(error){console.warn('Could not restore project',error);}
+}
+if (!exporting) restoreProject();
 
 const exportButton = element('exportVideo');
 const exportFormat = element('exportFormat');
@@ -494,7 +694,7 @@ let activeExport;
 let downloadUrl;
 exportButton.addEventListener('click', async () => {
   if (activeExport) return;
-  const settings = {...current};
+  const settings = {...current, fonts:customFonts, textLayers, typography:current.typography || {}, exportWidth:Number(element('exportResolution').value), exportFps:Number(element('exportFps').value), exportDuration:Number(element('exportDuration').value)};
   const format = exportFormat.value;
   const formatLabel = exportFormat.selectedOptions[0].textContent;
   const controller = new AbortController();
@@ -508,6 +708,28 @@ exportButton.addEventListener('click', async () => {
 
   try {
     if (location.protocol === 'file:') throw new InterfaceError('exportFileProtocol');
+    if (format === 'png') {
+      let css = await fetch('style.css').then(response=>response.text());
+      const originalFont=await fetch('assets/Russia-Bold.ttf').then(response=>response.blob());
+      const originalFontUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(originalFont);});
+      css=css.replace('assets/Russia-Bold.ttf',originalFontUrl);
+      const snapshot=stage.cloneNode(true); snapshot.style.transform='none';
+      const sourceCanvases=[...stage.querySelectorAll('canvas')];
+      snapshot.querySelectorAll('canvas').forEach((canvas,index)=>{
+        const image=document.createElement('img'); image.src=sourceCanvases[index].toDataURL(); canvas.replaceWith(image);
+      });
+      const faces=customFonts.map(font=>`@font-face{font-family:"${font.family}";src:url(data:${font.mime};base64,${font.data})}`).join('');
+      const style=document.createElement('style'); style.textContent=css+faces; snapshot.prepend(style);
+      const markup=new XMLSerializer().serializeToString(snapshot);
+      const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 960 540"><foreignObject width="960" height="540">${markup}</foreignObject></svg>`;
+      const image=new Image(); image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg); await image.decode();
+      const canvas=document.createElement('canvas');canvas.width=1920;canvas.height=1080;canvas.getContext('2d').drawImage(image,0,0,1920,1080);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!blob) throw new Error('Не удалось создать PNG.');
+      if(downloadUrl) URL.revokeObjectURL(downloadUrl); downloadUrl=URL.createObjectURL(blob);
+      download.href=downloadUrl;downloadedFormat='png';download.download='Кадр-ВГТРК.png';download.hidden=false;download.click();
+      uiStatus('exportStatus','PNG кадр сохранён.'); return;
+    }
     const {exportVideo} = await import('./export-video.js' + editorBuildQuery);
     let software = false;
     const blob = await exportVideo(settings, {

@@ -168,3 +168,21 @@ html.export,html.export body,html.export main,html.export .workspace,html.export
 html.export header,html.export .intro,html.export form,html.export .viewer-top,html.export .transport{display:none}
 
 .export-spec select { width: auto; min-width: 86px; padding: 3px 6px; font-size: 13px; }
+
+.type-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.type-grid .field{min-width:0}
+.type-grid input[type=number]{width:100%;min-width:0;border:1px solid #3b3b42;border-radius:4px;background:#202023;color:#efefed;padding:7px}
+.hint{font-size:11px;line-height:1.45;color:#85858d;margin:8px 0 0}
+.font-list,.layer-list{display:grid;gap:7px;margin-top:10px}
+.font-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto;gap:6px;align-items:center}
+.font-row input{min-width:0;width:100%;border:1px solid #3b3b42;border-radius:4px;background:#202023;color:#efefed;padding:6px;font-size:12px}
+.font-sample{overflow:hidden;white-space:nowrap;font-size:17px;color:#eee}
+.font-row button,.layer-editor button{font-size:11px;padding:6px}
+.layer-editor{display:grid;grid-template-columns:minmax(0,1fr) 30px minmax(68px,.8fr) 52px minmax(70px,.8fr) 28px;gap:6px}
+.layer-editor input[type=text]{min-width:0;font-size:12px}
+.layer-editor input[type=color]{width:34px;height:31px;padding:2px;border:1px solid #3b3b42;background:#202023;border-radius:4px}
+.user-text-layer{position:absolute;z-index:20;white-space:pre;transform:translate(-50%,-50%);cursor:move;user-select:none;touch-action:none;pointer-events:auto;text-shadow:0 1px 5px #0008}
+.user-text-layer:active{outline:1px dashed #d6c8f3}
+#fontUpload{max-width:100%}
+@media(max-width:820px){.font-row{grid-template-columns:minmax(0,1fr) auto}.font-sample{grid-column:1/-1;grid-row:2}.workspace{overflow:visible}.viewer{min-height:0}}
+\n.layer-timing{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:6px}.layer-timing input{min-width:0;width:100%;padding:5px;border:1px solid #3b3b42;border-radius:4px;background:#202023;color:#efefed;font-size:11px}\n

@@ -327,29 +327,56 @@ function validate(input) {
 
 const textMeasure = document.createElement('canvas').getContext('2d');
 function fitWordmark() {
-  textMeasure.font = '700 29px Russia';
-  textMeasure.letterSpacing = '.522px';
-  const reference = textMeasure.measureText(defaults.title);
-  const metrics = textMeasure.measureText(current.title);
-  // Ink bounds of the stock vector in the 135 × 42 plate coordinates.
+  const style = getComputedStyle(wordmark);
+  const family = style.fontFamily || 'sans-serif';
+  const size = parseFloat(style.fontSize) || 29;
+  const weight = style.fontWeight || '700';
+  const letterSpacing = parseFloat(style.letterSpacing) || 0;
+
+  // Measure the exact face, weight and size used by the rendered wordmark.
+  textMeasure.font = `${style.fontStyle || 'normal'} ${weight} ${size}px ${family}`;
+  if ('letterSpacing' in textMeasure) textMeasure.letterSpacing = `${letterSpacing}px`;
+
+  const metrics = textMeasure.measureText(current.title || ' ');
+  const ascent = Number(metrics.actualBoundingBoxAscent) || size * .72;
+  const descent = Number(metrics.actualBoundingBoxDescent) || size * .2;
+  const inkHeight = Math.max(1, ascent + descent);
+  const inkLeft = Math.max(0, Number(metrics.actualBoundingBoxLeft) || 0);
+  const inkRight = Math.max(0, Number(metrics.actualBoundingBoxRight) || metrics.width);
+  const glyphCount = Array.from(current.title || '').length;
+  const strokeWidth = parseFloat(style.webkitTextStrokeWidth) || 0;
+  const spacingWidth = ('letterSpacing' in textMeasure) ? 0 : Math.max(0, glyphCount - 1) * letterSpacing;
+  const inkWidth = Math.max(1, inkLeft + inkRight + spacingWidth + strokeWidth);
+
+  // Keep the existing plate's vertical ink area and side margins, but derive
+  // both scale axes from this font's own measured bounds.
   const leftPadding = 12.675;
   const rightPadding = 12.674;
-  const referenceInk = referencePlaqueWidth-leftPadding-rightPadding;
-  const scaleX = referenceInk / Math.max(1,reference.actualBoundingBoxLeft+reference.actualBoundingBoxRight);
-  const scaleY = 22.488 / Math.max(1,reference.actualBoundingBoxAscent+reference.actualBoundingBoxDescent);
-  const inkWidth = Math.max(0,metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight)*scaleX;
-  const textBaseline = (29+reference.fontBoundingBoxAscent-reference.fontBoundingBoxDescent)/2;
-  const stockInkCenter = textBaseline+(reference.actualBoundingBoxDescent-reference.actualBoundingBoxAscent)/2;
-  const verticalOffset = scaleY*(14.5-stockInkCenter);
-  plaqueWidth = current.title === defaults.title ? referencePlaqueWidth : leftPadding+inkWidth+rightPadding;
+  const targetInkHeight = 22.488;
+  const scale = targetInkHeight / (inkHeight + strokeWidth);
+  const baseline = (size + (Number(metrics.fontBoundingBoxAscent) || size * .8)
+    - (Number(metrics.fontBoundingBoxDescent) || size * .2)) / 2;
+  const inkCenter = baseline + (descent - ascent) / 2;
+  const verticalOffset = scale * (21 - inkCenter);
+
+  const isOriginalWordmark = current.title === defaults.title
+    && (current.typography?.family || 'Russia') === 'Russia'
+    && Number(current.typography?.size || 29) === 29
+    && Number(current.typography?.weight || 700) === 700
+    && Number(current.typography?.spacing ?? .52) === .52
+    && Number(current.typography?.stroke || 0) === 0;
+  plaqueWidth = isOriginalWordmark
+    ? referencePlaqueWidth
+    : leftPadding + inkWidth * scale + rightPadding;
+
   stage.style.setProperty('--plaque-width', `${plaqueWidth}px`);
-  wordmark.style.setProperty('--ink-left', `${leftPadding+metrics.actualBoundingBoxLeft*scaleX}px`);
-  wordmark.style.transform = `translateY(calc(-50% + ${verticalOffset}px)) scale(${scaleX}, ${scaleY})`;
+  wordmark.style.setProperty('--ink-left', `${leftPadding + (inkLeft + strokeWidth / 2) * scale}px`);
+  wordmark.style.transform = `translateY(calc(-50% + ${verticalOffset}px)) scale(${scale})`;
 }
 
 let preparedMark;
 let outlineReady = Promise.resolve();
-function updateAppearance() {
+async function updateAppearance() {
   const svg = current.logo === 'custom' ? current.customSvg : builtinMarks[current.logo];
   const uri = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   const image = `url("${uri}")`;
@@ -382,6 +409,12 @@ function updateAppearance() {
   wordmark.style.textShadow = type.shadow ? '0 2px 6px #0009' : '0 .3px .65px #c8f1ff58';
   wordmark.parentElement.classList.toggle('has-standard-wordmark', current.title === defaults.title && (type.family || 'Russia') === 'Russia');
   wordmark.style.transform = 'none';
+  const fontSpec = `${wordmark.style.fontWeight} ${wordmark.style.fontSize} ${wordmark.style.fontFamily}`;
+  try {
+    await document.fonts.load(fontSpec, current.title || ' ');
+  } catch (error) {
+    console.warn('Selected font could not be prepared for measurement:', error);
+  }
   fitWordmark();
   renderFrame(frame);
   audio.muted = !current.sound;
